@@ -1,0 +1,182 @@
+-- ═══════════════════════════════════════════════════════════════════════════
+--  GARAGE CRM — SCHÉMA SUPABASE COMPLET
+--  À coller dans : Supabase Dashboard → SQL Editor → New Query → Run
+-- ═══════════════════════════════════════════════════════════════════════════
+
+
+-- ───────────────────────────────────────────────────────────────────────────
+--  EXTENSION uuid
+-- ───────────────────────────────────────────────────────────────────────────
+create extension if not exists "uuid-ossp";
+
+
+-- ───────────────────────────────────────────────────────────────────────────
+--  TABLE : clients
+-- ───────────────────────────────────────────────────────────────────────────
+create table if not exists public.clients (
+  id                uuid        primary key default uuid_generate_v4(),
+  nom               text        not null,
+  prenom            text        not null,
+  tel               text,
+  email             text,
+  vehicule_marque   text,
+  vehicule_modele   text,
+  vehicule_plaque   text,
+  vip               boolean     not null default false,
+  notes             text,
+  created_at        timestamptz not null default now()
+);
+
+comment on table public.clients is 'Fiche client + véhicule principal';
+
+
+-- ───────────────────────────────────────────────────────────────────────────
+--  TABLE : rendez_vous
+-- ───────────────────────────────────────────────────────────────────────────
+create table if not exists public.rendez_vous (
+  id          uuid        primary key default uuid_generate_v4(),
+  client_id   uuid        references public.clients(id) on delete set null,
+  client_nom  text,                          -- dénormalisé pour affichage rapide
+  date        date        not null,
+  heure       time        not null,
+  prestation  text,
+  statut      text        not null default 'confirme'
+                          check (statut in ('confirme','en_attente','annule','termine')),
+  notes       text,
+  created_at  timestamptz not null default now()
+);
+
+comment on table public.rendez_vous is 'Agenda des rendez-vous atelier';
+
+-- Index pour les requêtes par date (le frontend filtre toujours par date)
+create index if not exists idx_rdv_date on public.rendez_vous(date);
+
+
+-- ───────────────────────────────────────────────────────────────────────────
+--  TABLE : rappels
+-- ───────────────────────────────────────────────────────────────────────────
+create table if not exists public.rappels (
+  id             uuid        primary key default uuid_generate_v4(),
+  client_id      uuid        references public.clients(id) on delete set null,
+  client_nom     text,
+  type           text        not null default 'general'
+                             check (type in ('revision','ct','assurance','pneus','general','autre')),
+  date_echeance  date,
+  message        text,
+  statut         text        not null default 'ouvert'
+                             check (statut in ('ouvert','ferme')),
+  created_at     timestamptz not null default now()
+);
+
+comment on table public.rappels is 'Rappels et alertes clients (révision, CT, etc.)';
+
+-- Index pour la requête principale (statut=ouvert)
+create index if not exists idx_rappels_statut on public.rappels(statut);
+
+
+-- ───────────────────────────────────────────────────────────────────────────
+--  TABLE : factures
+-- ───────────────────────────────────────────────────────────────────────────
+create table if not exists public.factures (
+  id          uuid          primary key default uuid_generate_v4(),
+  client_id   uuid          references public.clients(id) on delete set null,
+  client      text          not null,          -- nom affiché (dénormalisé)
+  vehicule    text,
+  montant     numeric(10,2) not null default 0 check (montant >= 0),
+  statut      text          not null default 'en_attente'
+                            check (statut in ('en_attente','payee','devis','annulee')),
+  date        timestamptz   not null default now(),
+  notes       text,
+  created_at  timestamptz   not null default now()
+);
+
+comment on table public.factures is 'Devis et factures';
+
+-- Index pour les calculs mensuels (chiffre du mois)
+create index if not exists idx_factures_date   on public.factures(date);
+create index if not exists idx_factures_statut on public.factures(statut);
+
+
+-- ───────────────────────────────────────────────────────────────────────────
+--  ROW LEVEL SECURITY (RLS)
+--  Active RLS sur toutes les tables.
+--  Politique simple : accès complet pour les utilisateurs authentifiés.
+--  Affiner selon vos rôles (manager / technicien / etc.) si besoin.
+-- ───────────────────────────────────────────────────────────────────────────
+alter table public.clients      enable row level security;
+alter table public.rendez_vous  enable row level security;
+alter table public.rappels      enable row level security;
+alter table public.factures     enable row level security;
+
+-- Politique : tout utilisateur authentifié peut tout faire
+-- (remplacer auth.role() = 'authenticated' par une logique de rôles si nécessaire)
+
+create policy "Authenticated full access — clients"
+  on public.clients for all
+  to authenticated
+  using (true)
+  with check (true);
+
+create policy "Authenticated full access — rendez_vous"
+  on public.rendez_vous for all
+  to authenticated
+  using (true)
+  with check (true);
+
+create policy "Authenticated full access — rappels"
+  on public.rappels for all
+  to authenticated
+  using (true)
+  with check (true);
+
+create policy "Authenticated full access — factures"
+  on public.factures for all
+  to authenticated
+  using (true)
+  with check (true);
+
+-- Politique anon : lecture seule (pour le mode démo sans login)
+-- Commentez ces 4 lignes si vous ne voulez pas d'accès public du tout.
+create policy "Anon read-only — clients"     on public.clients     for select to anon using (true);
+create policy "Anon read-only — rendez_vous" on public.rendez_vous for select to anon using (true);
+create policy "Anon read-only — rappels"     on public.rappels     for select to anon using (true);
+create policy "Anon read-only — factures"    on public.factures    for select to anon using (true);
+
+
+-- ───────────────────────────────────────────────────────────────────────────
+--  DONNÉES DE DÉMO (optionnel — supprimez ce bloc en production)
+-- ───────────────────────────────────────────────────────────────────────────
+insert into public.clients (nom, prenom, tel, email, vehicule_marque, vehicule_modele, vehicule_plaque, vip)
+values
+  ('Martin',   'Sophie',  '06 11 22 33 44', 'sophie.martin@email.com',  'BMW',        'Série 3',  'AB-123-CD', true),
+  ('Dubois',   'Thomas',  '06 55 44 33 22', 'thomas.dubois@email.com',  'Renault',    'Clio V',   'EF-456-GH', false),
+  ('Lefevre',  'Claire',  '07 88 77 66 55', 'claire.lefevre@email.com', 'Peugeot',    '308 SW',   'IJ-789-KL', false),
+  ('Bernard',  'Nicolas', '06 33 22 11 00', 'nicolas.bernard@email.com','Mercedes',   'Classe A', 'MN-012-OP', true)
+on conflict do nothing;
+
+insert into public.rendez_vous (client_nom, date, heure, prestation, statut)
+values
+  ('Sophie Martin',  current_date,              '09:00', 'Vidange + filtres',        'confirme'),
+  ('Thomas Dubois',  current_date,              '10:30', 'Diagnostic électronique',  'en_attente'),
+  ('Claire Lefevre', current_date + interval '1 day', '14:00', 'Révision 60 000 km', 'confirme'),
+  ('Nicolas Bernard',current_date + interval '2 days','11:00', 'Changement plaquettes','confirme')
+on conflict do nothing;
+
+insert into public.rappels (client_nom, type, date_echeance, message, statut)
+values
+  ('Sophie Martin',  'revision',  current_date + interval '30 days',  'Révision annuelle à planifier',     'ouvert'),
+  ('Thomas Dubois',  'ct',        current_date + interval '15 days',  'Contrôle technique expirant',       'ouvert'),
+  ('Claire Lefevre', 'pneus',     current_date + interval '7 days',   'Pneus hiver à poser avant gel',     'ouvert')
+on conflict do nothing;
+
+insert into public.factures (client, vehicule, montant, statut)
+values
+  ('Sophie Martin',  'BMW Série 3 · AB-123-CD',      320.00, 'payee'),
+  ('Thomas Dubois',  'Renault Clio V · EF-456-GH',   180.00, 'en_attente'),
+  ('Claire Lefevre', 'Peugeot 308 SW · IJ-789-KL',   540.00, 'devis'),
+  ('Nicolas Bernard','Mercedes Classe A · MN-012-OP', 95.00,  'payee')
+on conflict do nothing;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  FIN DU SCRIPT
+-- ═══════════════════════════════════════════════════════════════════════════
