@@ -1,0 +1,20 @@
+{
+  "name": "garage-crm-twilio-server",
+  "version": "1.0.0",
+  "description": "Serveur de tokens Twilio pour le CRM Garage",
+  "type": "module",
+  "main": "twilio-server.mjs",
+  "scripts": {
+    "start":   "node twilio-server.mjs",
+    "dev":     "node --watch twilio-server.mjs"
+  },
+  "dependencies": {
+    "cors":    "^2.8.5",
+    "dotenv":  "^16.4.5",
+    "express": "^4.19.2",
+    "twilio":  "^5.3.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

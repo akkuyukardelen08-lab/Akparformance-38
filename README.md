@@ -1,4 +1,3 @@
-# Akparformance-38
 # Garage CRM — Guide d'installation Backend
 
 ---
